@@ -465,6 +465,39 @@
       flex-shrink: 0;
     }
 
+    /* ===== 타이틀 불일치 경고 ===== */
+    .mm-box {
+      margin: 0 0 1rem;
+      padding: 0.8rem 1rem;
+      border: 1px solid var(--red);
+      border-radius: 8px;
+      background: var(--red-soft);
+      color: #a3262b;
+      font-size: 0.88rem;
+    }
+
+    .mm-box ul { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+    .mm-box li { word-break: break-all; }
+
+    textarea.cell.mm,
+    textarea.cell.mm:focus {
+      border-color: var(--red);
+      background: var(--red-soft);
+    }
+
+    /* ===== 똑같은 이미지 경고 ===== */
+    .mm-box.dup {
+      border-color: #e0a030;
+      background: #fff8e8;
+      color: #8a5a0a;
+    }
+
+    .dup-tag {
+      font-size: 0.75rem;
+      color: #b9770e;
+      word-break: break-all;
+    }
+
     /* ===== 생성 결과: 보기 전환 ===== */
     .seg {
       margin-left: auto;
@@ -807,19 +840,21 @@
     <section class="panel">
       <div class="panel-head">
         <span class="step">1</span>
-        <h2>배너 리사이즈 / 용량 조정 (JPG, 800KB 이하)</h2>
+        <h2>배너 리사이즈 / 용량 조정 (JPG)</h2>
         <span class="tag">선택</span>
       </div>
       <label class="rs-drop" id="rsDrop">
-        <input type="file" id="rsFiles" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple hidden />
-        <strong>클릭하거나 파일을 끌어다 놓으세요</strong>
+        <input type="file" id="rsFiles" accept=".png,.jpg,.jpeg,.zip,image/png,image/jpeg" multiple hidden />
+        <strong>클릭하거나 파일을 끌어다 놓으세요 (ZIP 가능)</strong>
         <span>1080×1080 → 1200×1200 리사이즈 (파일명 1080-1080 → 1200-1200)</span>
         <span>1200×1200 → 사이즈 유지, 용량만 800KB 이하로 조정</span>
+        <span>342×228 → 사이즈 유지, 용량만 10KB~133KB로 조정</span>
       </label>
       <div class="rs-actions">
         <button id="rsApply" class="btn-primary" disabled>아래 이미지 업로드에 추가</button>
         <button id="rsClear">전체 초기화</button>
         <button id="rsDownloadAll" disabled>전체 다운로드</button>
+        <button id="rsDownloadZip" disabled>ZIP으로 다운로드</button>
       </div>
       <p class="rs-status" id="rsStatus"></p>
       <div class="rs-list" id="rsList"></div>
@@ -855,7 +890,7 @@
     <section class="panel">
       <div class="panel-head">
         <span class="step">3</span>
-        <h2>이미지 파일 업로드</h2>
+        <h2>이미지 파일 업로드 (ZIP 가능)</h2>
       </div>
       <input type="file" id="bannerFiles" multiple />
       <div class="bf-head" id="bfHead" hidden>
@@ -864,6 +899,9 @@
       </div>
       <div class="bf-list" id="bfList"></div>
     </section>
+
+    <div class="mm-box" id="mmBox" role="alert" hidden></div>
+    <div class="mm-box dup" id="dupBox" role="status" hidden></div>
 
     <div class="action-bar">
       <button class="btn-primary" onclick="generateUrls()">URL 생성</button>
@@ -914,10 +952,14 @@
        배너 리사이즈 / 용량 조정 (누적 추가 + 개별 삭제)
        - 1080×1080 → 1200×1200 JPG (≤800KB)
        - 1200×1200 → 사이즈 유지, JPG (≤800KB)
+       - 342×228 → 사이즈 유지, JPG (10KB~133KB, 네이버 PC 네이티브 기준)
        ========================================================= */
     const RS_SRC = 1080;
     const RS_DST = 1200;
     const RS_MAX_BYTES = 800 * 1000; // 800KB (1000 기준 → 1024 기준도 자동 충족)
+    const RS_PC_W = 342, RS_PC_H = 228;
+    const RS_PC_MIN_BYTES = 10240;   // 네이버 최소 용량
+    const RS_PC_MAX_BYTES = 133120;  // 네이버 최대 용량
     const RS_MODE_LABEL = { resize: '리사이즈', compress: '용량 조정', keep: '원본 유지' };
     let rsResults = [];              // { id, orig, name, blob, quality, mode, url, error }
     let rsSeq = 0;
@@ -944,19 +986,19 @@
       });
     }
 
-    // 800KB 이하를 만족하는 최고 품질을 이진 탐색
-    async function rsEncodeUnderLimit(canvas) {
+    // 최대 용량 이하를 만족하는 최고 품질을 이진 탐색
+    async function rsEncodeUnderLimit(canvas, maxBytes = RS_MAX_BYTES) {
       const top = await rsToBlob(canvas, 1);
-      if (top.size <= RS_MAX_BYTES) return { blob: top, quality: 1 };
+      if (top.size <= maxBytes) return { blob: top, quality: 1 };
 
       let lo = 0.05, hi = 1, best = null, bestQ = 0;
       for (let i = 0; i < 8; i++) {
         const q = (lo + hi) / 2;
         const b = await rsToBlob(canvas, q);
-        if (b.size <= RS_MAX_BYTES) { best = b; bestQ = q; lo = q; }
+        if (b.size <= maxBytes) { best = b; bestQ = q; lo = q; }
         else { hi = q; }
       }
-      if (!best) throw new Error('800KB 이하로 압축할 수 없습니다');
+      if (!best) throw new Error(`${Math.floor(maxBytes / 1000)}KB 이하로 압축할 수 없습니다`);
       return { blob: best, quality: bestQ };
     }
 
@@ -969,8 +1011,10 @@
       const w = img.naturalWidth, h = img.naturalHeight;
       const isSrc = w === RS_SRC && h === RS_SRC;
       const isDst = w === RS_DST && h === RS_DST;
+      const isPc = w === RS_PC_W && h === RS_PC_H;
+      if (isPc) return rsProcessPc(file, img, isJpg);
       if (!isSrc && !isDst) {
-        throw new Error(`사이즈 불일치 (${w}×${h}) — 1080×1080 또는 1200×1200만 처리합니다`);
+        throw new Error(`사이즈 불일치 (${w}×${h}) — 1080×1080, 1200×1200, 342×228만 처리합니다`);
       }
 
       // 이미 1200×1200 JPG + 800KB 이하 → 재압축 없이 원본 그대로 (화질 손실 0)
@@ -991,6 +1035,26 @@
       return { ...encoded, mode: isSrc ? 'resize' : 'compress' };
     }
 
+    // 342×228: 크기는 그대로, 용량만 10KB~133KB로 조정
+    async function rsProcessPc(file, img, isJpg) {
+      const dims = `${RS_PC_W}×${RS_PC_H}`;
+      if (isJpg && file.size >= RS_PC_MIN_BYTES && file.size <= RS_PC_MAX_BYTES) {
+        return { blob: file.slice(0, file.size, 'image/jpeg'), quality: null, mode: 'keep', dims };
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = RS_PC_W;
+      canvas.height = RS_PC_H;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, RS_PC_W, RS_PC_H);
+      ctx.drawImage(img, 0, 0);
+      const encoded = await rsEncodeUnderLimit(canvas, RS_PC_MAX_BYTES);
+      if (encoded.blob.size < RS_PC_MIN_BYTES) {
+        throw new Error('최고 품질로 저장해도 10KB보다 작습니다. 네이버 최소 용량 미달');
+      }
+      return { ...encoded, mode: 'compress', dims };
+    }
+
     function rsDownload(blob, name) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1007,6 +1071,17 @@
         rsDownload(r.blob, r.name);
         await new Promise(res => setTimeout(res, 300)); // 브라우저 연속 다운로드 차단 방지
       }
+    }
+
+    async function rsDownloadAsZip() {
+      const items = rsResults.filter(r => r.blob);
+      if (!items.length) return;
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const titles = [...new Set(items.map(r => r.name.split('_')[0]))];
+      const title = titles.length === 1 ? titles[0] : 'banners';
+      const zip = await zipCreate(items);
+      rsDownload(zip, `${title}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.zip`);
     }
 
     // 리사이즈 결과를 하단 '이미지 파일 업로드'에 추가 (기존 파일 유지)
@@ -1026,6 +1101,7 @@
       const hasOk = rsResults.some(r => r.blob);
       document.getElementById('rsDownloadAll').disabled = !hasOk;
       document.getElementById('rsApply').disabled = !hasOk;
+      document.getElementById('rsDownloadZip').disabled = !hasOk;
     }
 
     function rsReset() {
@@ -1077,7 +1153,14 @@
         badge.className = 'rs-mode ' + r.mode;
         badge.textContent = RS_MODE_LABEL[r.mode];
         const quality = r.quality == null ? '재압축 없음' : `품질 ${Math.round(r.quality * 100)}%`;
-        sub.append(badge, `원본 ${r.orig} / 1200×1200 / ${Math.round(r.blob.size / 1000)}KB / ${quality}`);
+        sub.append(badge, `원본 ${r.orig} / ${r.dims || '1200×1200'} / ${Math.round(r.blob.size / 1000)}KB / ${quality}`);
+        const same = rsResults.filter(x => x !== r && x.blob && r.hash && x.hash === r.hash);
+        if (same.length) {
+          const dup = document.createElement('div');
+          dup.className = 'dup-tag';
+          dup.textContent = `⚠ 똑같은 이미지: ${same.map(x => x.name).join(', ')}`;
+          sub.append(dup);
+        }
       } else {
         sub.textContent = `⚠ ${r.error}`;
       }
@@ -1100,9 +1183,11 @@
     }
 
     async function rsHandleFiles(fileList) {
-      const files = Array.from(fileList || []);
+      const picked = Array.from(fileList || []);
       document.getElementById('rsFiles').value = ''; // 같은 파일 재선택 허용
-      if (!files.length) return;
+      if (!picked.length) return;
+      if (picked.some(isZip)) rsSetStatus('ZIP 푸는 중...');
+      const { files, errors } = await zipExpand(picked);
 
       let ok = 0, ng = 0;
       for (let i = 0; i < files.length; i++) {
@@ -1111,6 +1196,7 @@
         const r = { id: ++rsSeq, orig: file.name, name: rsRename(file.name) };
         try {
           Object.assign(r, await rsProcess(file));
+          r.hash = await imgHash(r.blob);
           r.url = URL.createObjectURL(r.blob);
           ok++;
         } catch (e) {
@@ -1120,7 +1206,7 @@
         rsUpsert(r);
         rsRenderList();
       }
-      rsSetStatus(`이번 추가: 성공 ${ok}건 / 실패 ${ng}건 (목록 ${rsResults.length}건)`);
+      rsSetStatus([`이번 추가: 성공 ${ok}건 / 실패 ${ng}건 (목록 ${rsResults.length}건)`, ...errors].join(' / '));
     }
 
     function rsInit() {
@@ -1139,6 +1225,7 @@
       drop.addEventListener('drop', e => rsHandleFiles(e.dataTransfer.files));
 
       document.getElementById('rsDownloadAll').addEventListener('click', rsDownloadAll);
+      document.getElementById('rsDownloadZip').addEventListener('click', rsDownloadAsZip);
       document.getElementById('rsApply').addEventListener('click', rsApplyToBanner);
       document.getElementById('rsClear').addEventListener('click', clearAll);
     }
@@ -1208,10 +1295,20 @@
         item.append(thumb, name, size, makeTrashButton('파일 삭제', () => bannerRemove(index)));
         list.appendChild(item);
       });
+      mmCheck();
+      dupCheck();
+    }
+
+    async function bannerPick(fileList) {
+      const picked = Array.from(fileList || []);
+      if (!picked.some(isZip)) return bannerAdd(picked);
+      const { files, errors } = await zipExpand(picked);
+      bannerAdd(files);
+      if (errors.length) alert(errors.join('\n'));
     }
 
     function bannerInit() {
-      document.getElementById('bannerFiles').addEventListener('change', e => bannerAdd(e.target.files));
+      document.getElementById('bannerFiles').addEventListener('change', e => bannerPick(e.target.files));
       document.getElementById('bfClearAll').addEventListener('click', bannerClear);
     }
 
@@ -1343,6 +1440,7 @@
       const el = ac.target;
       if (!el || ac.items[i] == null) return;
       el.value = ac.items[i];
+      mmCheck();
       autosize(el);
       acHide();
     }
@@ -1411,6 +1509,221 @@
     }
 
     /* =========================================================
+       ZIP 풀기 / 만들기 (외부 라이브러리 없음)
+       ========================================================= */
+    function isZip(file) {
+      return /\.zip$/i.test(file.name);
+    }
+
+    async function zipRead(file) {
+      const buf = await file.arrayBuffer();
+      const v = new DataView(buf);
+      let end = -1;
+      for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
+        if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+      }
+      if (end < 0) throw new Error('ZIP 파일이 아니거나 손상되었습니다');
+
+      const count = v.getUint16(end + 10, true);
+      let p = v.getUint32(end + 16, true);
+      const out = [];
+      for (let n = 0; n < count; n++) {
+        if (v.getUint32(p, true) !== 0x02014b50) throw new Error('ZIP 목록을 읽을 수 없습니다');
+        const flags = v.getUint16(p + 8, true);
+        const method = v.getUint16(p + 10, true);
+        const size = v.getUint32(p + 20, true);
+        const nameLen = v.getUint16(p + 28, true);
+        const local = v.getUint32(p + 42, true);
+        const rawName = new Uint8Array(buf, p + 46, nameLen);
+        p += 46 + nameLen + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+
+        let path;
+        try { path = new TextDecoder('utf-8', { fatal: true }).decode(rawName); }
+        catch { path = new TextDecoder('euc-kr').decode(rawName); } // 한글 Windows에서 만든 ZIP
+        const name = path.split(/[\\/]/).pop();
+        if (path.startsWith('__MACOSX') || name.startsWith('.') || !/\.(png|jpe?g)$/i.test(name)) continue;
+        if (flags & 1) throw new Error('암호가 걸린 ZIP은 열 수 없습니다');
+
+        const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+        const type = /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
+        let data = new Blob([new Uint8Array(buf, start, size)]);
+        if (method === 8) {
+          data = await new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+        } else if (method !== 0) {
+          throw new Error('지원하지 않는 압축 방식입니다');
+        }
+        out.push(new File([data], name, { type }));
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name)); // 이름순
+    }
+
+    // 파일 목록 안의 ZIP을 풀어서 이미지 목록으로 만든다
+    async function zipExpand(list) {
+      const files = [], errors = [];
+      for (const f of list) {
+        if (!isZip(f)) { files.push(f); continue; }
+        try {
+          const inner = await zipRead(f);
+          if (!inner.length) errors.push(`${f.name}: PNG/JPG가 없습니다`);
+          files.push(...inner);
+        } catch (e) {
+          errors.push(`${f.name}: ${e.message}`);
+        }
+      }
+      return { files, errors };
+    }
+
+    const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+      for (let k = 0; k < 8; k++) n = n & 1 ? (n >>> 1) ^ 0xEDB88320 : n >>> 1;
+      return n >>> 0;
+    });
+
+    function crc32(bytes) {
+      let c = 0xFFFFFFFF;
+      for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    // items: [{ name, blob }] (JPG는 이미 압축돼 있어 재압축 없이 묶기만 함)
+    async function zipCreate(items) {
+      const d = new Date();
+      const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+      const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+      const parts = [], central = [];
+      let offset = 0, centralSize = 0;
+
+      for (const item of items) {
+        const data = new Uint8Array(await item.blob.arrayBuffer());
+        const name = new TextEncoder().encode(item.name);
+        const common = new DataView(new ArrayBuffer(26)); // 두 헤더의 공통 부분
+        common.setUint16(0, 20, true);
+        common.setUint16(2, 0x0800, true);                // 파일명 UTF-8
+        common.setUint16(6, time, true);
+        common.setUint16(8, date, true);
+        common.setUint32(10, crc32(data), true);
+        common.setUint32(14, data.length, true);
+        common.setUint32(18, data.length, true);
+        common.setUint16(22, name.length, true);
+
+        parts.push(new Uint8Array([0x50, 0x4B, 3, 4]), common.buffer, name, data);
+
+        const tail = new DataView(new ArrayBuffer(14));
+        tail.setUint32(10, offset, true);
+        central.push(new Uint8Array([0x50, 0x4B, 1, 2, 20, 0]), common.buffer, tail.buffer, name);
+
+        offset += 30 + name.length + data.length;
+        centralSize += 46 + name.length;
+      }
+
+      const end = new DataView(new ArrayBuffer(22));
+      end.setUint32(0, 0x06054b50, true);
+      end.setUint16(8, items.length, true);
+      end.setUint16(10, items.length, true);
+      end.setUint32(12, centralSize, true);
+      end.setUint32(16, offset, true);
+      return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
+    }
+
+    /* =========================================================
+       똑같은 이미지 찾기
+       - 파일명이 달라도 그림(픽셀)이 완전히 같으면 표시
+       - 비슷하기만 한 이미지는 표시하지 않음
+       ========================================================= */
+    async function imgHash(blob) {
+      try {
+        const bmp = await createImageBitmap(blob);
+        const canvas = document.createElement('canvas');
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bmp, 0, 0);
+        const px = new Uint32Array(ctx.getImageData(0, 0, bmp.width, bmp.height).data.buffer);
+        let a = 0xDEADBEEF, b = 0x41C6CE57;
+        for (let i = 0; i < px.length; i++) {
+          a = Math.imul(a ^ px[i], 2654435761);
+          a ^= a >>> 15;
+          b = Math.imul(b ^ px[i], 1597334677);
+          b ^= b >>> 13;
+        }
+        const hash = `${bmp.width}x${bmp.height}:${a >>> 0}:${b >>> 0}`;
+        bmp.close();
+        return hash;
+      } catch {
+        return null; // 이미지가 아니면 비교하지 않음
+      }
+    }
+
+    const dupCache = new WeakMap();
+    let dupSeq = 0;
+
+    async function dupCheck() {
+      const my = ++dupSeq;
+      const files = [...bannerStore];
+      const groups = new Map();
+      for (const f of files) {
+        if (!dupCache.has(f)) dupCache.set(f, await imgHash(f));
+        if (my !== dupSeq) return; // 확인하는 동안 목록이 바뀌면 중단
+        const h = dupCache.get(f);
+        if (h) groups.set(h, [...(groups.get(h) || []), f]);
+      }
+
+      const dups = [...groups.values()].filter(g => g.length > 1);
+      const box = document.getElementById('dupBox');
+      box.hidden = dups.length === 0;
+      box.innerHTML = dups.length
+        ? `<strong>⚠ 이름만 다르고 똑같은 이미지가 있습니다.</strong><ul>${dups.map(g => `<li>${g.map(f => escapeHtml(f.name)).join(' = ')}</li>`).join('')}</ul>`
+        : '';
+    }
+
+    /* =========================================================
+       타이틀 불일치 경고
+       - AppID와 Campaign / 이미지 파일명의 앞부분이 다르면 표시
+       - 예: AppID가 hotd면 Campaign과 파일명은 hotd_로 시작해야 함
+       - 경고만 하고 막지는 않음 (URL 생성 시 한 번 더 확인)
+       ========================================================= */
+    function mmStartsWith(text, appid) {
+      const t = text.toLowerCase(), a = appid.toLowerCase();
+      return t === a || t.startsWith(a + '_');
+    }
+
+    function mmFind() {
+      const issues = [];
+      document.querySelectorAll('#inputTable tr').forEach((row, i) => {
+        const cell = key => row.querySelector(`.cell[data-key="${key}"]`);
+        const appid = cell('appid').value.trim();
+        const campaign = cell('campaign').value.trim();
+        const badCampaign = !!(appid && campaign && !mmStartsWith(campaign, appid));
+        const badFiles = appid ? bannerStore.filter(f => !mmStartsWith(f.name, appid)) : [];
+
+        cell('appid').classList.toggle('mm', badCampaign || badFiles.length > 0);
+        cell('campaign').classList.toggle('mm', badCampaign);
+
+        if (badCampaign) {
+          issues.push(`${i + 1}행: AppID는 "${appid}"인데 Campaign은 "${campaign}"입니다`);
+        }
+        if (badFiles.length) {
+          const more = badFiles.length > 1 ? ` 외 ${badFiles.length - 1}개` : '';
+          issues.push(`${i + 1}행: AppID는 "${appid}"인데 이미지 파일은 "${badFiles[0].name}"${more}입니다`);
+        }
+      });
+      return issues;
+    }
+
+    function mmCheck() {
+      const issues = mmFind();
+      const box = document.getElementById('mmBox');
+      box.hidden = issues.length === 0;
+      box.innerHTML = issues.length
+        ? `<strong>⚠ 타이틀이 서로 다릅니다. 확인해 주세요.</strong><ul>${issues.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>`
+        : '';
+      return issues;
+    }
+
+    function mmInit() {
+      document.getElementById('inputTable').addEventListener('input', mmCheck);
+    }
+
+    /* =========================================================
        기존 딥링크 생성 기능
        ========================================================= */
     let resultThumbUrls = [];
@@ -1442,6 +1755,7 @@
       tdDel.appendChild(makeTrashButton('행 삭제', () => {
         row.remove();
         if (!document.querySelector('#inputTable tr')) addRow(); // 최소 1행 유지
+        mmCheck();
       }));
       row.appendChild(tdDel);
       return row;
@@ -1452,6 +1766,7 @@
       const row = createRow(data);
       table.appendChild(row);
       row.querySelectorAll('.cell').forEach(autosize);
+      mmCheck();
     }
 
     function handlePaste(e) {
@@ -1486,6 +1801,7 @@
           }
         });
       });
+      mmCheck();
     }
 
     function setResultCount(groups, items) {
@@ -1527,6 +1843,9 @@
     }
 
     function generateUrls() {
+      const issues = mmCheck();
+      if (issues.length && !confirm(`타이틀이 서로 다릅니다.\n\n${issues.join('\n')}\n\n그래도 URL을 만들까요?`)) return;
+
       const output = document.getElementById('output');
       output.innerHTML = '';
       resultThumbUrls.forEach(u => URL.revokeObjectURL(u));
@@ -1631,6 +1950,7 @@
       cellInit();
       histInit();
       viewInit();
+      mmInit();
       addRow();
     });
   </script>
